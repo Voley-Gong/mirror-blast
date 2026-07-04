@@ -511,7 +511,8 @@ function getTileAt(px, py) {
   return null;
 }
 
-function handleInput(px, py) {
+// ---- Tap-to-select (kept) ----
+function handleTap(px, py) {
   if (busy || gameEnded) return;
   initAudio();
   const t = getTileAt(px, py);
@@ -522,12 +523,51 @@ function handleInput(px, py) {
   else { selected = t; sndSwap(); }
 }
 
-canvas.addEventListener('click', e => handleInput(e.clientX, e.clientY));
-canvas.addEventListener('touchstart', e => {
-  e.preventDefault();
-  const t = e.touches[0];
-  handleInput(t.clientX, t.clientY);
-}, { passive: false });
+// ---- Drag-to-swap (new: swipe方向交换) ----
+let ptrStart = null, ptrMoved = false;
+const SWIPE_THRESHOLD = 14;
+
+function onPtrDown(px, py) {
+  if (busy || gameEnded) return;
+  initAudio();
+  const t = getTileAt(px, py);
+  if (t) { ptrStart = { x: px, y: py, tile: t }; ptrMoved = false; }
+  else { ptrStart = null; }
+}
+
+function onPtrMove(px, py) {
+  if (!ptrStart || busy || gameEnded) return;
+  const dx = px - ptrStart.x, dy = py - ptrStart.y;
+  if (Math.abs(dx) < SWIPE_THRESHOLD && Math.abs(dy) < SWIPE_THRESHOLD) return;
+  ptrMoved = true;
+  let target;
+  if (Math.abs(dx) > Math.abs(dy))
+    target = dx > 0 ? { r: ptrStart.tile.r, c: ptrStart.tile.c + 1 }
+                    : { r: ptrStart.tile.r, c: ptrStart.tile.c - 1 };
+  else
+    target = dy > 0 ? { r: ptrStart.tile.r + 1, c: ptrStart.tile.c }
+                    : { r: ptrStart.tile.r - 1, c: ptrStart.tile.c };
+  if (target.r >= 0 && target.r < GRID_SIZE && target.c >= 0 && target.c < GRID_SIZE) {
+    selected = null;
+    trySwap(ptrStart.tile.r, ptrStart.tile.c, target.r, target.c);
+  }
+  ptrStart = null;
+}
+
+function onPtrUp(px, py) {
+  if (!ptrStart) return;
+  if (!ptrMoved) handleTap(px, py);
+  ptrStart = null;
+}
+
+// Mouse
+canvas.addEventListener('mousedown', e => { e.preventDefault(); onPtrDown(e.clientX, e.clientY); });
+window.addEventListener('mousemove', e => { if (ptrStart) onPtrMove(e.clientX, e.clientY); });
+window.addEventListener('mouseup', e => onPtrUp(e.clientX, e.clientY));
+// Touch
+canvas.addEventListener('touchstart', e => { e.preventDefault(); const t = e.touches[0]; onPtrDown(t.clientX, t.clientY); }, { passive: false });
+canvas.addEventListener('touchmove', e => { e.preventDefault(); if (ptrStart) { const t = e.touches[0]; onPtrMove(t.clientX, t.clientY); } }, { passive: false });
+canvas.addEventListener('touchend', e => { const t = e.changedTouches[0]; onPtrUp(t.clientX, t.clientY); });
 
 // ==================== GAME LOGIC ====================
 async function trySwap(r1, c1, r2, c2) {
@@ -641,8 +681,15 @@ async function fireworkFinale(gen) {
   await sleep(1200);
   if (gen !== gameGen) return;
 
+  const totalMoves = moves;
+
   while (moves > 0) {
     if (gen !== gameGen) return;
+    // Acceleration: 1x → 2.5x as remaining moves deplete
+    const progress = totalMoves > 0 ? 1 - (moves / totalMoves) : 1;
+    const speed = 1 + progress * 1.5;
+    const sd = ms => sleep(ms / speed);
+
     moves--;
     updateHUD();
 
@@ -650,7 +697,7 @@ async function fireworkFinale(gen) {
     if (best) {
       swapGrid(best.r1, best.c1, best.r2, best.c2);
       sndSwap();
-      await sleep(150);
+      await sd(150);
       if (gen !== gameGen) return;
 
       let matches = findMatches();
@@ -682,7 +729,7 @@ async function fireworkFinale(gen) {
           const r = Math.floor(idx / GRID_SIZE), c = idx % GRID_SIZE;
           if (tiles[r][c]) tiles[r][c].state = 'eliminating';
         }
-        await sleep(250);
+        await sd(250);
         if (gen !== gameGen) return;
 
         for (const idx of all) {
@@ -691,7 +738,7 @@ async function fireworkFinale(gen) {
         }
 
         applyGravity();
-        await sleep(300);
+        await sd(300);
         if (gen !== gameGen) return;
 
         matches = findMatches();
@@ -704,22 +751,22 @@ async function fireworkFinale(gen) {
         sndFire();
         shake(6);
       }
-      await sleep(400);
+      await sd(400);
     }
-    await sleep(100);
+    await sd(100);
   }
 
-  // Grand finale
-  for (let i = 0; i < 8; i++) {
+  // Grand finale — accelerating barrage
+  for (let i = 0; i < 10; i++) {
     setTimeout(() => {
       const x = BOARD_PADDING + Math.random() * (CANVAS_SIZE - BOARD_PADDING * 2);
       const y = BOARD_PADDING + Math.random() * (CANVAS_SIZE - BOARD_PADDING * 2);
       spawnFirework(x, y);
       sndFire();
       shake(10);
-    }, i * 120);
+    }, i * (100 - i * 4));   // each shell fires faster than the last
   }
-  await sleep(1200);
+  await sleep(900);
   if (gen !== gameGen) return;
 
   banner.classList.add('hidden');
