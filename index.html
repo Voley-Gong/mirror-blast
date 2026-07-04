@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>镜界消除 Mirror Blast</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: linear-gradient(135deg, #0a0a1a 0%, #1a0a2a 50%, #0a1a2a 100%);
+  background-size: 200% 200%;
+  animation: bgShift 10s ease infinite;
+  color: #fff;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  min-height: 100vh; overflow: hidden;
+  user-select: none; -webkit-user-select: none;
+  touch-action: none;
+}
+@keyframes bgShift { 0%,100%{background-position:0% 50%} 50%{background-position:100% 50%} }
+
+#game-container { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+
+#title {
+  font-size: 22px; font-weight: 800;
+  background: linear-gradient(90deg, #ff6b6b, #4ecdc4, #ffe66d);
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  letter-spacing: 2px;
+}
+
+#hud { display: flex; gap: 20px; }
+.hud-item { display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.hud-label { font-size: 10px; color: rgba(255,255,255,0.4); text-transform: uppercase; letter-spacing: 1px; }
+.hud-value { font-size: 20px; font-weight: 900; }
+#score-value { color: #ffe66d; }
+#moves-value { color: #4ecdc4; }
+#target-value { color: #ff6b6b; }
+
+#board-wrap { position: relative; }
+#game-canvas {
+  border-radius: 16px;
+  background: rgba(255,255,255,0.02);
+  box-shadow: 0 0 40px rgba(78,205,196,0.12), inset 0 0 20px rgba(0,0,0,0.3);
+  cursor: pointer; touch-action: none;
+  width: 360px; height: 360px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vw - 24px);
+}
+
+#combo-display {
+  position: absolute; top: 50%; left: 50%;
+  transform: translate(-50%,-50%);
+  font-size: 42px; font-weight: 900;
+  color: #ffe66d; text-shadow: 0 0 20px rgba(255,230,109,0.8), 0 0 40px rgba(255,230,109,0.4);
+  pointer-events: none; opacity: 0; z-index: 10;
+}
+#combo-display.show { animation: comboPop 0.5s ease-out; }
+@keyframes comboPop {
+  0% { opacity: 0; transform: translate(-50%,-50%) scale(0.3) rotate(-10deg); }
+  40% { opacity: 1; transform: translate(-50%,-50%) scale(1.3) rotate(5deg); }
+  100% { opacity: 0; transform: translate(-50%,-50%) scale(1) rotate(0); }
+}
+
+#firework-banner {
+  position: absolute; top: 50%; left: 50%;
+  transform: translate(-50%,-50%) scale(1);
+  font-size: 18px; font-weight: 900; color: #ffe66d;
+  text-shadow: 0 0 20px rgba(255,230,109,0.8);
+  text-align: center; background: rgba(0,0,0,0.75);
+  padding: 14px 28px; border-radius: 16px;
+  z-index: 15; white-space: nowrap;
+  border: 1px solid rgba(255,230,109,0.3);
+  box-shadow: 0 0 30px rgba(255,230,109,0.2);
+  animation: bannerIn 0.4s ease-out;
+}
+@keyframes bannerIn {
+  0% { opacity: 0; transform: translate(-50%,-50%) scale(0.5); }
+  100% { opacity: 1; transform: translate(-50%,-50%) scale(1); }
+}
+.hidden { display: none !important; }
+
+#result-overlay {
+  position: absolute; inset: 0;
+  background: rgba(0,0,0,0.75);
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  border-radius: 16px; opacity: 0; pointer-events: none;
+  transition: opacity 0.3s; z-index: 20;
+}
+#result-overlay.show { opacity: 1; pointer-events: all; }
+#result-text { font-size: 32px; font-weight: 900; margin-bottom: 6px; }
+#result-subtitle { font-size: 13px; color: rgba(255,255,255,0.5); margin-bottom: 18px; }
+#restart-btn {
+  padding: 12px 32px; border: none; border-radius: 24px;
+  background: linear-gradient(135deg, #4ecdc4, #44a08d);
+  color: #fff; font-size: 15px; font-weight: 700;
+  cursor: pointer; transition: transform 0.1s;
+}
+#restart-btn:active { transform: scale(0.95); }
+
+#instructions { font-size: 11px; color: rgba(255,255,255,0.3); text-align: center; max-width: 340px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div id="game-container">
+  <div id="title">🔮 镜界消除</div>
+  <div id="hud">
+    <div class="hud-item"><span class="hud-label">分数</span><span class="hud-value" id="score-value">0</span></div>
+    <div class="hud-item"><span class="hud-label">步数</span><span class="hud-value" id="moves-value">15</span></div>
+    <div class="hud-item"><span class="hud-label">目标</span><span class="hud-value" id="target-value">2000</span></div>
+  </div>
+  <div id="board-wrap">
+    <canvas id="game-canvas"></canvas>
+    <div id="combo-display"></div>
+    <div id="firework-banner" class="hidden">🎉 通关！剩余步数烟花表演 🎆</div>
+    <div id="result-overlay">
+      <div id="result-text"></div>
+      <div id="result-subtitle"></div>
+      <button id="restart-btn">再来一局</button>
+    </div>
+  </div>
+  <div id="instructions">交换相邻方块连成3+同色消除 · 消除时镜像位置共振爆炸 · 连锁越多分数越高</div>
+</div>
+
+<script>
+// ==================== CONFIG ====================
+const GRID_SIZE = 5;
+const NUM_COLORS = 4;
+const TILE_SIZE = 64;
+const TILE_GAP = 4;
+const BOARD_PADDING = 12;
+const CANVAS_SIZE = GRID_SIZE * (TILE_SIZE + TILE_GAP) - TILE_GAP + BOARD_PADDING * 2;
+const TARGET_SCORE = 2000;
+const MAX_MOVES = 15;
+
+const COLOR_DEFS = [
+  { main: '#FF4757', light: '#FF6B7A', glow: 'rgba(255,71,87,0.6)' },
+  { main: '#3742FA', light: '#5B65FA', glow: 'rgba(55,66,250,0.6)' },
+  { main: '#2ED573', light: '#5BE895', glow: 'rgba(46,213,115,0.6)' },
+  { main: '#FFA502', light: '#FFBE3D', glow: 'rgba(255,165,2,0.6)' },
+];
+
+// ==================== CANVAS ====================
+const canvas = document.getElementById('game-canvas');
+const ctx = canvas.getContext('2d');
+const dpr = window.devicePixelRatio || 1;
+canvas.width = CANVAS_SIZE * dpr;
+canvas.height = CANVAS_SIZE * dpr;
+ctx.scale(dpr, dpr);
+
+// ==================== STATE ====================
+let grid = [], tiles = [];
+let selected = null;
+let score = 0, moves = MAX_MOVES;
+let particles = [], beams = [], floatTexts = [];
+let shakeData = { x: 0, y: 0, intensity: 0 };
+let busy = false, gameGen = 0, gameEnded = false;
+
+// ==================== AUDIO ====================
+let audioCtx = null;
+function initAudio() {
+  if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch(e) {} }
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+}
+function beep(freq, dur=0.12, type='sine', vol=0.1) {
+  if (!audioCtx) return;
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(); o.stop(audioCtx.currentTime + dur);
+}
+const sndMatch = c => beep(400 * Math.pow(1.12, c), 0.1, 'triangle', 0.1);
+const sndMirror = () => { beep(800, 0.06, 'sine', 0.06); setTimeout(() => beep(1200, 0.08, 'sine', 0.06), 40); };
+const sndSwap = () => beep(300, 0.04, 'square', 0.04);
+const sndInvalid = () => beep(150, 0.1, 'sawtooth', 0.05);
+const sndFire = () => beep(500 + Math.random() * 700, 0.15, 'triangle', 0.08);
+const sndWin = () => [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.2, 'triangle', 0.1), i * 100));
+
+// ==================== UTILS ====================
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function gridToPx(r, c) {
+  return { x: BOARD_PADDING + c * (TILE_SIZE + TILE_GAP) + TILE_SIZE / 2,
+           y: BOARD_PADDING + r * (TILE_SIZE + TILE_GAP) + TILE_SIZE / 2 };
+}
+function mirrorOf(r, c) { return { r: GRID_SIZE - 1 - r, c: GRID_SIZE - 1 - c }; }
+function isAdjacent(a, b) {
+  const dr = Math.abs(a.r - b.r), dc = Math.abs(a.c - b.c);
+  return (dr === 1 && dc === 0) || (dr === 0 && dc === 1);
+}
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+// ==================== GRID INIT ====================
+function makeTile(color, r, c) {
+  const p = gridToPx(r, c);
+  return { color, x: p.x, y: p.y, tx: p.x, ty: p.y, scale: 1, alpha: 1, state: 'idle', et: 0 };
+}
+function initGrid() {
+  grid = []; tiles = [];
+  for (let r = 0; r < GRID_SIZE; r++) {
+    grid.push([]); tiles.push([]);
+    for (let c = 0; c < GRID_SIZE; c++) {
+      let color;
+      do {
+        color = Math.floor(Math.random() * NUM_COLORS);
+      } while ((c >= 2 && grid[r][c-1] === color && grid[r][c-2] === color) ||
+               (r >= 2 && grid[r-1][c] === color && grid[r-2][c] === color));
+      grid[r].push(color);
+      tiles[r].push(makeTile(color, r, c));
+    }
+  }
+}
+
+// ==================== MATCH DETECTION ====================
+function findMatches() {
+  const m = new Set();
+  for (let r = 0; r < GRID_SIZE; r++) {
+    let run = 1;
+    for (let c = 1; c <= GRID_SIZE; c++) {
+      if (c < GRID_SIZE && grid[r][c] !== null && grid[r][c] === grid[r][c-1]) run++;
+      else { if (run >= 3) for (let k = c - run; k < c; k++) m.add(r * GRID_SIZE + k); run = 1; }
+    }
+  }
+  for (let c = 0; c < GRID_SIZE; c++) {
+    let run = 1;
+    for (let r = 1; r <= GRID_SIZE; r++) {
+      if (r < GRID_SIZE && grid[r][c] !== null && grid[r][c] === grid[r-1][c]) run++;
+      else { if (run >= 3) for (let k = r - run; k < r; k++) m.add(k * GRID_SIZE + c); run = 1; }
+    }
+  }
+  return m;
+}
+
+// ==================== MIRROR RESONANCE ====================
+function withMirror(matches) {
+  const all = new Set(matches);
+  const pairs = [];
+  for (const idx of matches) {
+    const r = Math.floor(idx / GRID_SIZE), c = idx % GRID_SIZE;
+    const mp = mirrorOf(r, c);
+    const midx = mp.r * GRID_SIZE + mp.c;
+    if (midx !== idx && !all.has(midx) && grid[mp.r][mp.c] !== null) {
+      all.add(midx);
+      pairs.push({ from: { r, c }, to: mp });
+    }
+  }
+  return { all, pairs };
+}
+
+// ==================== SWAP ====================
+function swapGrid(r1, c1, r2, c2) {
+  [grid[r1][c1], grid[r2][c2]] = [grid[r2][c2], grid[r1][c1]];
+  [tiles[r1][c1], tiles[r2][c2]] = [tiles[r2][c2], tiles[r1][c1]];
+  const p1 = gridToPx(r1, c1), p2 = gridToPx(r2, c2);
+  tiles[r1][c1].tx = p1.x; tiles[r1][c1].ty = p1.y;
+  tiles[r2][c2].tx = p2.x; tiles[r2][c2].ty = p2.y;
+}
+
+// ==================== GRAVITY ====================
+function applyGravity() {
+  for (let c = 0; c < GRID_SIZE; c++) {
+    let w = GRID_SIZE - 1;
+    for (let r = GRID_SIZE - 1; r >= 0; r--) {
+      if (grid[r][c] !== null) {
+        if (r !== w) {
+          grid[w][c] = grid[r][c]; tiles[w][c] = tiles[r][c];
+          grid[r][c] = null; tiles[r][c] = null;
+          const p = gridToPx(w, c);
+          tiles[w][c].tx = p.x; tiles[w][c].ty = p.y;
+        }
+        w--;
+      }
+    }
+    let off = 1;
+    for (let r = w; r >= 0; r--) {
+      const color = Math.floor(Math.random() * NUM_COLORS);
+      grid[r][c] = color;
+      const p = gridToPx(r, c);
+      tiles[r][c] = { color, x: p.x, y: -TILE_SIZE * off, tx: p.x, ty: p.y, scale: 1, alpha: 1, state: 'falling', et: 0 };
+      off++;
+    }
+  }
+}
+
+// ==================== EFFECTS ====================
+function spawnParticles(x, y, color, n = 10) {
+  for (let i = 0; i < n; i++) {
+    const a = (Math.PI * 2 * i / n) + Math.random() * 0.4;
+    const s = 2 + Math.random() * 4;
+    particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 1,
+      life: 1, decay: 0.02 + Math.random() * 0.02, size: 3 + Math.random() * 4, color });
+  }
+}
+function spawnFirework(x, y) {
+  for (let i = 0; i < 25; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const s = 3 + Math.random() * 5;
+    particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 2,
+      life: 1, decay: 0.015 + Math.random() * 0.015, size: 2 + Math.random() * 5,
+      color: Math.floor(Math.random() * NUM_COLORS) });
+  }
+}
+function spawnBeam(r1, c1, r2, c2) {
+  const p1 = gridToPx(r1, c1), p2 = gridToPx(r2, c2);
+  beams.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, life: 1 });
+}
+function spawnText(x, y, text, color = '#ffe66d') {
+  floatTexts.push({ x, y, text, color, life: 1, vy: -1.5 });
+}
+function shake(intensity) { shakeData.intensity = Math.max(shakeData.intensity, intensity); }
+
+// ==================== UPDATE ====================
+function update() {
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      const t = tiles[r] && tiles[r][c];
+      if (!t) continue;
+      if (t.state === 'eliminating') {
+        t.et++;
+        if (t.et < 4) t.scale = 1 + t.et * 0.12;
+        else { t.scale -= 0.12; t.alpha -= 0.1; }
+        if (t.alpha < 0) t.alpha = 0;
+      } else {
+        t.x += (t.tx - t.x) * 0.22;
+        t.y += (t.ty - t.y) * 0.22;
+        if (Math.abs(t.tx - t.x) < 0.5) t.x = t.tx;
+        if (Math.abs(t.ty - t.y) < 0.5) { t.y = t.ty; t.state = 'idle'; }
+      }
+    }
+  }
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx; p.y += p.vy; p.vy += 0.2; p.life -= p.decay;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+  for (let i = beams.length - 1; i >= 0; i--) {
+    beams[i].life -= 0.06;
+    if (beams[i].life <= 0) beams.splice(i, 1);
+  }
+  for (let i = floatTexts.length - 1; i >= 0; i--) {
+    const ft = floatTexts[i];
+    ft.y += ft.vy; ft.life -= 0.012;
+    if (ft.life <= 0) floatTexts.splice(i, 1);
+  }
+  if (shakeData.intensity > 0) {
+    shakeData.x = (Math.random() - 0.5) * shakeData.intensity;
+    shakeData.y = (Math.random() - 0.5) * shakeData.intensity;
+    shakeData.intensity *= 0.85;
+    if (shakeData.intensity < 0.5) shakeData.intensity = 0;
+  } else { shakeData.x = 0; shakeData.y = 0; }
+}
+
+// ==================== RENDER ====================
+function drawTile(t) {
+  if (t.alpha <= 0) return;
+  const cd = COLOR_DEFS[t.color];
+  ctx.save();
+  ctx.globalAlpha = t.alpha;
+  ctx.translate(t.x, t.y);
+  ctx.scale(t.scale, t.scale);
+  ctx.shadowColor = cd.glow;
+  ctx.shadowBlur = 12;
+  const half = TILE_SIZE / 2 - 3;
+  const grad = ctx.createLinearGradient(-half, -half, half, half);
+  grad.addColorStop(0, cd.light);
+  grad.addColorStop(1, cd.main);
+  ctx.fillStyle = grad;
+  roundRect(-half, -half, half * 2, half * 2, 12);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  roundRect(-half + 4, -half + 4, half * 2 - 8, 7, 5);
+  ctx.fill();
+  ctx.restore();
+}
+
+function render() {
+  ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+  ctx.save();
+  ctx.translate(shakeData.x, shakeData.y);
+
+  // Grid bg
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      const p = gridToPx(r, c);
+      ctx.fillStyle = 'rgba(255,255,255,0.03)';
+      roundRect(p.x - TILE_SIZE/2, p.y - TILE_SIZE/2, TILE_SIZE, TILE_SIZE, 10);
+      ctx.fill();
+    }
+  }
+
+  // Center symmetry indicator
+  const cp = gridToPx((GRID_SIZE - 1) / 2, (GRID_SIZE - 1) / 2);
+  const pulse = 0.5 + 0.5 * Math.sin(Date.now() / 600);
+  ctx.save();
+  ctx.globalAlpha = 0.08 + pulse * 0.06;
+  ctx.fillStyle = '#4ecdc4';
+  ctx.beginPath();
+  ctx.arc(cp.x, cp.y, 6 + pulse * 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Mirror indicator for selected tile
+  if (selected) {
+    const mp = mirrorOf(selected.r, selected.c);
+    if (!(mp.r === selected.r && mp.c === selected.c)) {
+      const p = gridToPx(mp.r, mp.c);
+      ctx.save();
+      ctx.globalAlpha = 0.3 + pulse * 0.2;
+      ctx.strokeStyle = '#4ecdc4';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, TILE_SIZE / 2 - 1, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Tiles
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      if (tiles[r] && tiles[r][c]) drawTile(tiles[r][c]);
+    }
+  }
+
+  // Selection highlight
+  if (selected) {
+    const p = gridToPx(selected.r, selected.c);
+    ctx.save();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 3;
+    ctx.globalAlpha = 0.7 + pulse * 0.3;
+    ctx.shadowColor = 'rgba(255,255,255,0.5)';
+    ctx.shadowBlur = 10;
+    roundRect(p.x - TILE_SIZE/2 - 2, p.y - TILE_SIZE/2 - 2, TILE_SIZE + 4, TILE_SIZE + 4, 12);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Beams
+  for (const b of beams) {
+    ctx.save();
+    ctx.globalAlpha = b.life;
+    ctx.strokeStyle = '#4ecdc4';
+    ctx.lineWidth = 3 * b.life;
+    ctx.shadowColor = '#4ecdc4';
+    ctx.shadowBlur = 15;
+    ctx.beginPath();
+    ctx.moveTo(b.x1, b.y1);
+    ctx.lineTo(b.x2, b.y2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Particles
+  for (const p of particles) {
+    const cd = COLOR_DEFS[p.color];
+    ctx.save();
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = cd.main;
+    ctx.shadowColor = cd.glow;
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, Math.max(0.5, p.size * p.life), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Float texts
+  for (const ft of floatTexts) {
+    ctx.save();
+    ctx.globalAlpha = ft.life;
+    ctx.fillStyle = ft.color;
+    ctx.font = 'bold 18px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.shadowColor = 'rgba(0,0,0,0.5)';
+    ctx.shadowBlur = 4;
+    ctx.fillText(ft.text, ft.x, ft.y);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+// ==================== INPUT ====================
+function getTileAt(px, py) {
+  const rect = canvas.getBoundingClientRect();
+  const sx = CANVAS_SIZE / rect.width, sy = CANVAS_SIZE / rect.height;
+  const x = (px - rect.left) * sx, y = (py - rect.top) * sy;
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      const p = gridToPx(r, c);
+      if (x >= p.x - TILE_SIZE/2 && x <= p.x + TILE_SIZE/2 &&
+          y >= p.y - TILE_SIZE/2 && y <= p.y + TILE_SIZE/2) return { r, c };
+    }
+  }
+  return null;
+}
+
+function handleInput(px, py) {
+  if (busy || gameEnded) return;
+  initAudio();
+  const t = getTileAt(px, py);
+  if (!t) { selected = null; return; }
+  if (!selected) { selected = t; sndSwap(); }
+  else if (selected.r === t.r && selected.c === t.c) { selected = null; }
+  else if (isAdjacent(selected, t)) { trySwap(selected.r, selected.c, t.r, t.c); selected = null; }
+  else { selected = t; sndSwap(); }
+}
+
+canvas.addEventListener('click', e => handleInput(e.clientX, e.clientY));
+canvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  const t = e.touches[0];
+  handleInput(t.clientX, t.clientY);
+}, { passive: false });
+
+// ==================== GAME LOGIC ====================
+async function trySwap(r1, c1, r2, c2) {
+  const gen = gameGen;
+  busy = true;
+
+  swapGrid(r1, c1, r2, c2);
+  sndSwap();
+  await sleep(200);
+  if (gen !== gameGen) return;
+
+  let matches = findMatches();
+  if (matches.size === 0) {
+    swapGrid(r1, c1, r2, c2);
+    sndInvalid();
+    await sleep(200);
+    if (gen !== gameGen) return;
+    busy = false;
+    return;
+  }
+
+  moves--;
+  updateHUD();
+
+  let level = 0;
+  while (matches.size > 0) {
+    level++;
+    if (gen !== gameGen) return;
+
+    const { all, pairs } = withMirror(matches);
+
+    sndMatch(level);
+    if (pairs.length > 0) setTimeout(() => sndMirror(), 60);
+
+    for (const mp of pairs) {
+      if (!(mp.from.r === mp.to.r && mp.from.c === mp.to.c))
+        spawnBeam(mp.from.r, mp.from.c, mp.to.r, mp.to.c);
+    }
+
+    const pts = all.size * 10 * level;
+    score += pts;
+    updateHUD();
+
+    let cx = 0, cy = 0, cnt = 0;
+    for (const idx of all) {
+      const r = Math.floor(idx / GRID_SIZE), c = idx % GRID_SIZE;
+      const p = gridToPx(r, c);
+      cx += p.x; cy += p.y; cnt++;
+      if (grid[r][c] !== null) spawnParticles(p.x, p.y, grid[r][c]);
+    }
+    if (cnt > 0) spawnText(cx / cnt, cy / cnt, '+' + pts, level > 1 ? '#ffe66d' : '#fff');
+
+    if (level > 1) { showCombo(level); shake(2 + level * 2); }
+
+    for (const idx of all) {
+      const r = Math.floor(idx / GRID_SIZE), c = idx % GRID_SIZE;
+      if (tiles[r][c]) tiles[r][c].state = 'eliminating';
+    }
+    await sleep(350);
+    if (gen !== gameGen) return;
+
+    for (const idx of all) {
+      const r = Math.floor(idx / GRID_SIZE), c = idx % GRID_SIZE;
+      grid[r][c] = null; tiles[r][c] = null;
+    }
+
+    applyGravity();
+    await sleep(400);
+    if (gen !== gameGen) return;
+
+    matches = findMatches();
+  }
+
+  if (score >= TARGET_SCORE) {
+    if (moves > 0) { await sleep(300); if (gen !== gameGen) return; await fireworkFinale(gen); }
+    else showResult(true);
+  } else if (moves <= 0) {
+    showResult(false);
+  }
+
+  busy = false;
+}
+
+// ==================== FIREWORK FINALE ====================
+function findBestSwap() {
+  let best = null, bestSize = 0;
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      if (c < GRID_SIZE - 1) {
+        [grid[r][c], grid[r][c+1]] = [grid[r][c+1], grid[r][c]];
+        const m = findMatches();
+        [grid[r][c], grid[r][c+1]] = [grid[r][c+1], grid[r][c]];
+        if (m.size > bestSize) { bestSize = m.size; best = { r1: r, c1: c, r2: r, c2: c+1 }; }
+      }
+      if (r < GRID_SIZE - 1) {
+        [grid[r][c], grid[r+1][c]] = [grid[r+1][c], grid[r][c]];
+        const m = findMatches();
+        [grid[r][c], grid[r+1][c]] = [grid[r+1][c], grid[r][c]];
+        if (m.size > bestSize) { bestSize = m.size; best = { r1: r, c1: c, r2: r+1, c2: c }; }
+      }
+    }
+  }
+  return best;
+}
+
+async function fireworkFinale(gen) {
+  gameEnded = true;
+  const banner = document.getElementById('firework-banner');
+  banner.classList.remove('hidden');
+  sndWin();
+  await sleep(1200);
+  if (gen !== gameGen) return;
+
+  while (moves > 0) {
+    if (gen !== gameGen) return;
+    moves--;
+    updateHUD();
+
+    const best = findBestSwap();
+    if (best) {
+      swapGrid(best.r1, best.c1, best.r2, best.c2);
+      sndSwap();
+      await sleep(150);
+      if (gen !== gameGen) return;
+
+      let matches = findMatches();
+      let level = 0;
+      while (matches.size > 0) {
+        level++;
+        if (gen !== gameGen) return;
+
+        const { all, pairs } = withMirror(matches);
+        sndMatch(level + 3);
+
+        for (const mp of pairs) {
+          if (!(mp.from.r === mp.to.r && mp.from.c === mp.to.c))
+            spawnBeam(mp.from.r, mp.from.c, mp.to.r, mp.to.c);
+        }
+        for (const idx of all) {
+          const r = Math.floor(idx / GRID_SIZE), c = idx % GRID_SIZE;
+          const p = gridToPx(r, c);
+          if (grid[r][c] !== null) spawnFirework(p.x, p.y);
+        }
+
+        score += all.size * 20 * level;
+        updateHUD();
+        showCombo(level + 5);
+        shake(4 + level * 3);
+        sndFire();
+
+        for (const idx of all) {
+          const r = Math.floor(idx / GRID_SIZE), c = idx % GRID_SIZE;
+          if (tiles[r][c]) tiles[r][c].state = 'eliminating';
+        }
+        await sleep(250);
+        if (gen !== gameGen) return;
+
+        for (const idx of all) {
+          const r = Math.floor(idx / GRID_SIZE), c = idx % GRID_SIZE;
+          grid[r][c] = null; tiles[r][c] = null;
+        }
+
+        applyGravity();
+        await sleep(300);
+        if (gen !== gameGen) return;
+
+        matches = findMatches();
+      }
+    } else {
+      for (let i = 0; i < 3; i++) {
+        const x = BOARD_PADDING + Math.random() * (CANVAS_SIZE - BOARD_PADDING * 2);
+        const y = BOARD_PADDING + Math.random() * (CANVAS_SIZE - BOARD_PADDING * 2);
+        spawnFirework(x, y);
+        sndFire();
+        shake(6);
+      }
+      await sleep(400);
+    }
+    await sleep(100);
+  }
+
+  // Grand finale
+  for (let i = 0; i < 8; i++) {
+    setTimeout(() => {
+      const x = BOARD_PADDING + Math.random() * (CANVAS_SIZE - BOARD_PADDING * 2);
+      const y = BOARD_PADDING + Math.random() * (CANVAS_SIZE - BOARD_PADDING * 2);
+      spawnFirework(x, y);
+      sndFire();
+      shake(10);
+    }, i * 120);
+  }
+  await sleep(1200);
+  if (gen !== gameGen) return;
+
+  banner.classList.add('hidden');
+  showResult(true);
+}
+
+// ==================== HUD / UI ====================
+function updateHUD() {
+  document.getElementById('score-value').textContent = score;
+  document.getElementById('moves-value').textContent = moves;
+}
+function showCombo(n) {
+  const el = document.getElementById('combo-display');
+  el.textContent = '连击 x' + n + '!';
+  el.classList.remove('show');
+  void el.offsetWidth;
+  el.classList.add('show');
+}
+function showResult(won) {
+  const ov = document.getElementById('result-overlay');
+  const txt = document.getElementById('result-text');
+  const sub = document.getElementById('result-subtitle');
+  if (won) {
+    txt.textContent = '🎉 通关！';
+    txt.style.color = '#ffe66d';
+    sub.textContent = '最终分数：' + score;
+  } else {
+    txt.textContent = '😢 差一点！';
+    txt.style.color = '#ff6b6b';
+    sub.textContent = score + ' / ' + TARGET_SCORE + ' · 再试一次';
+  }
+  ov.classList.add('show');
+  gameEnded = true;
+}
+
+// ==================== RESTART ====================
+function restart() {
+  gameGen++;
+  gameEnded = false;
+  busy = false;
+  selected = null;
+  score = 0;
+  moves = MAX_MOVES;
+  particles = []; beams = []; floatTexts = [];
+  shakeData = { x: 0, y: 0, intensity: 0 };
+  initGrid();
+  updateHUD();
+  document.getElementById('result-overlay').classList.remove('show');
+  document.getElementById('firework-banner').classList.add('hidden');
+  document.getElementById('combo-display').classList.remove('show');
+}
+document.getElementById('restart-btn').addEventListener('click', restart);
+
+// ==================== GAME LOOP ====================
+function loop() { update(); render(); requestAnimationFrame(loop); }
+
+// ==================== START ====================
+initGrid();
+updateHUD();
+loop();
+</script>
+</body>
+</html>
